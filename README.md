@@ -60,6 +60,9 @@ which member it is, and can act at most once per hourly market epoch.
   with proofs in shuffled order. One agent per household, replaying its recorded quantities. Writes
   `sim/out/public_record.csv`, `ground_truth.csv` (which household placed each bid), `cost.csv` (every
   transaction) and `summary.md` (the cost instrument). `sim/out/` is not tracked: the input's labels are meter ids.
+  With `RPC_URL` it runs live on a real chain instead: the week is moved by whole days to `LIVE_START` and each
+  cycle waits for its wall-clock minute, with local keys and a journal in `state/` (keys and every transaction) so a
+  restart carries on without sending anything twice. Live results go to `sim/out-live/`, with the parent-chain cost.
 - `sim/ODD.md`: the replay described in the ODD protocol.
 - `attacks/run.py`: the methodology's adversarial instrument (standard library Python). Behaviour pattern
   matching after Jawurek et al. 2011 and intersection after Danezis and Serjantov 2004, composed, at three
@@ -94,6 +97,9 @@ node sim/replay.mjs
 # env: ORDERS, PILOTS_TS (default: ../28thjunepaper/... and ../simulation-bot/... beside this repo),
 # WEEK_START=1793664000 ROUNDS=168 QUANTITY=deployed|bucketed STEP=100 ORDER=shuffled|deployed SEED=1 PORT=8547 OUT=sim/out/
 QUANTITY=bucketed OUT=sim/out/bucketed/ node sim/replay.mjs   # mitigation scenario
+# live on the Nova Cidade L2, 18 to 25 Dec 2026 (the first start prints what the deployer must hold, exits 2;
+# fund it and start again; restarts resume from state/replay-<chainId>-<LIVE_START>.jsonl, which holds private keys)
+RPC_URL=https://testnet.novaims.unl.pt/ LIVE_START=1797552000 node sim/replay.mjs
 cd attacks && python3 test_attacks.py && python3 run.py --record ../sim/out/public_record.csv --truth ../sim/out/ground_truth.csv --out out/replay
 
 # HourlyGate (9 Oct)

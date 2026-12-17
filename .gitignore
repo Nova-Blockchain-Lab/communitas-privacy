@@ -3,7 +3,7 @@ out/
 node_modules/
 broadcast/
 .env
-sim/out/
+sim/out*/
 attacks/out/
 __pycache__/
 state/

@@ -33,7 +33,8 @@ and stops if it fails.
   per pilot in one Semaphore contract.
 
 Time step: one market hour. Extent: 168 rounds, 3 Nov 2026 00:00 UTC to 10 Nov 2026 00:00 UTC. Chain time is set
-on a local anvil node. There is no spatial dimension.
+on a local anvil node, or, in the live mode, is the wall clock of a real chain with the week moved by whole
+days (section 5). There is no spatial dimension.
 
 ## 3. Process overview and scheduling
 
@@ -66,6 +67,14 @@ time and each is mined in its own block.
   shows) and of `ground_truth.csv` (which household placed it); `summary.md` holds the cost instrument's results.
 
 ## 5. Initialization
+
+Live mode (`RPC_URL` set): the same schedule runs on a real chain. Every recorded hour h is placed at h plus a whole
+number of days, so hour of day is kept and day of week is not. Each cycle waits for minute 5 of its hour. Keys are
+generated locally and the deployer funds the other accounts for the week. Every transaction is written to a
+journal before it is sent and again when it is confirmed, so a restart sends nothing twice; a bid that can no longer
+reach the chain before its hour begins is skipped and reported as missed. Before a clearing, an empty transaction
+moves the chain's clock if the latest block predates the end of the hour. The treatment order is shuffled with one
+seed per pilot and hour. Probes are real transactions and are left out of both runs.
 
 anvil starts with its genesis three hours before the week and 80 funded development accounts: deployer (market
 owner, group admin, admission), operator, relayer, 48 household wallets, 21 location wallets. Both runs' contracts
