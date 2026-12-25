@@ -165,9 +165,9 @@ async function tx(meta, from, to, data, value = 0n) {
     done[key] = r
     journal({ t: "done", key, rec: r })
   }
-  const l1 = BigInt(r.gasUsedForL1 ?? 0)
-  cost.push({ ...meta, tx_hash: r.hash, exec_gas: BigInt(r.gasUsed) - l1, l1_gas: l1, calldata_bytes: r.bytes, effective_gas_price: BigInt(r.effectiveGasPrice) })
-  return r
+  const l1 = BigInt(r.gasUsedForL1 ?? 0), exec_gas = BigInt(r.gasUsed) - l1
+  cost.push({ ...meta, tx_hash: r.hash, exec_gas, l1_gas: l1, calldata_bytes: r.bytes, effective_gas_price: BigInt(r.effectiveGasPrice) })
+  return { ...r, exec_gas } // callers measure exec_gas; r.gasUsed includes the parent-chain part
 }
 const call = (meta, from, address, abi, functionName, args, value) => tx({ ...meta, function: functionName }, from, address, encodeFunctionData({ abi, functionName, args }), value)
 const deploy = async (meta, a, name, args = [], bytecode = a.bytecode.object) =>
@@ -247,7 +247,7 @@ async function bidBaseline(p, h) {
     if (!(await sent(keyOf({ ...meta, function: "placeBid" }))) && late(h)) { missed.push(meta); continue }
     const amount = BigInt(quantity(a.trace.get(h)))
     const r = await call(meta, a.wallet, market.baseline[p], EBM.abi, "placeBid", [T(h), amount], amount * price())
-    plainGas[`${p},${h},${a.label}`] = { gas: BigInt(r.gasUsed), index: i }
+    plainGas[`${p},${h},${a.label}`] = { gas: r.exec_gas, index: i }
     note("baseline", p, h, i++, a.wallet, amount, r.hash, a.label)
   }
 }
@@ -273,7 +273,7 @@ async function bidTreatment(p, h) {
     // proxy -> delegatecall to the implementation -> call to Semaphore
     const v = await memo(`verif:${r.hash}`, async () => Number(BigInt(findCall(await pub.request({ method: "debug_traceTransaction", params: [r.hash, { tracer: "callTracer" }] }), semaphore).gasUsed)))
     verifGas.push({ hour: h, gas: v })
-    privGas[`${p},${h},${a.label}`] = { gas: BigInt(r.gasUsed), index: i }
+    privGas[`${p},${h},${a.label}`] = { gas: r.exec_gas, index: i }
     note("treatment", p, h, i++, nullifier.toString(), amount, r.hash, a.label)
   }
 }
@@ -323,13 +323,12 @@ const batch = []
 for (const p of PILOTS) {
   const g = await memo(`probe-group:${p}`, async () => (await pub.simulateContract({ account: D, address: semaphore, abi: SEM.abi, functionName: "createGroup", args: [D] })).result)
   await call({ run: "probe", pilot: p }, D, semaphore, SEM.abi, "createGroup", [D])
-  await call({ run: "probe", pilot: p }, D, semaphore, SEM.abi, "addMembers", [g, households[p].map((l) => agents[p][l].identity.commitment)])
-  batch.push({ p, gas: Math.round(Number(cost.at(-1).exec_gas) / households[p].length) }) // execution gas, as in the cost rows
+  const r = await call({ run: "probe", pilot: p }, D, semaphore, SEM.abi, "addMembers", [g, households[p].map((l) => agents[p][l].identity.commitment)])
+  batch.push({ p, gas: Math.round(Number(r.exec_gas) / households[p].length) })
 }
 const a0 = agents.danish[households.danish[0]]
 const probe = await proveBid({ identity: a0.identity, group: group.danish, market: semaphore, groupId: groupId.danish, hour: 0n, amount: 1n, price: 1n, refund: D })
-await call({ run: "probe" }, D, semaphore, SEM.abi, "validateProof", [groupId.danish, probe])
-const direct = Number(cost.at(-1).exec_gas)
+const direct = Number((await call({ run: "probe" }, D, semaphore, SEM.abi, "validateProof", [groupId.danish, probe])).exec_gas)
 cost.length = keep
 if (!LIVE) await pub.request({ method: "evm_revert", params: [snap] })
 
