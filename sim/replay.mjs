@@ -307,7 +307,8 @@ for (let c = WEEK - 3600; c <= END; c += 3600) {
   if (bidHour < END) for (const p of PILOTS) { await bidBaseline(p, bidHour); await bidTreatment(p, bidHour) }
   if (clearHour >= WEEK) {
     // Orbit makes a block only on a transaction: after a quiet spell the latest block can predate the hour's end
-    if (LIVE && (await pub.getBlock()).timestamp < T(clearHour) + 3600n) await tx({ run: "clock", pilot: "", hour: clearHour, role: "operator", function: "clock" }, OPERATOR, OPERATOR, "0x")
+    const clock = { run: "clock", pilot: "", hour: clearHour, role: "operator", function: "clock" } // a resumed run keeps the clock transaction it sent
+    if (LIVE && ((await sent(keyOf(clock))) || (await pub.getBlock()).timestamp < T(clearHour) + 3600n)) await tx(clock, OPERATOR, OPERATOR, "0x")
     for (const p of PILOTS) for (const run of RUNS) await clear(run, p, clearHour)
   }
   if (LIVE || (c - WEEK) % (24 * 3600) === 0) console.error(`${new Date(c * 1000).toISOString()} ${cost.length} transactions, ${((Date.now() - t0) / 1000).toFixed(0)} s`)
@@ -322,12 +323,13 @@ const batch = []
 for (const p of PILOTS) {
   const g = await memo(`probe-group:${p}`, async () => (await pub.simulateContract({ account: D, address: semaphore, abi: SEM.abi, functionName: "createGroup", args: [D] })).result)
   await call({ run: "probe", pilot: p }, D, semaphore, SEM.abi, "createGroup", [D])
-  const r = await call({ run: "probe", pilot: p }, D, semaphore, SEM.abi, "addMembers", [g, households[p].map((l) => agents[p][l].identity.commitment)])
-  batch.push({ p, gas: Math.round(Number(BigInt(r.gasUsed)) / households[p].length) })
+  await call({ run: "probe", pilot: p }, D, semaphore, SEM.abi, "addMembers", [g, households[p].map((l) => agents[p][l].identity.commitment)])
+  batch.push({ p, gas: Math.round(Number(cost.at(-1).exec_gas) / households[p].length) }) // execution gas, as in the cost rows
 }
 const a0 = agents.danish[households.danish[0]]
 const probe = await proveBid({ identity: a0.identity, group: group.danish, market: semaphore, groupId: groupId.danish, hour: 0n, amount: 1n, price: 1n, refund: D })
-const direct = Number(BigInt((await call({ run: "probe" }, D, semaphore, SEM.abi, "validateProof", [groupId.danish, probe])).gasUsed))
+await call({ run: "probe" }, D, semaphore, SEM.abi, "validateProof", [groupId.danish, probe])
+const direct = Number(cost.at(-1).exec_gas)
 cost.length = keep
 if (!LIVE) await pub.request({ method: "evm_revert", params: [snap] })
 
