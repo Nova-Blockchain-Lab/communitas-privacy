@@ -1,7 +1,7 @@
 # communitas-privacy
 
-Privacy layer for the COMMUNITAS energy market on the Nova Cidade L3 (EF PhD Fellowship FY26-2499,
-Milestone 1). A household proves it belongs to the community's Semaphore v4 group without revealing
+Privacy layer for the COMMUNITAS energy market on the Nova Cidade testnet (EF PhD Fellowship FY26-2499,
+Milestone 1). The market ran on the Nova Cidade L3 until 16 December 2026 and on the Nova Cidade L2 since. A household proves it belongs to the community's Semaphore v4 group without revealing
 which member it is, and can act at most once per hourly market epoch.
 
 ## Files
@@ -83,14 +83,16 @@ RPC_URL=http://127.0.0.1:8546 MARKET=<proxy> PRIVATE_KEY=<anvil key> MODE=all no
 RPC_URL=http://127.0.0.1:8546 MARKET=<proxy> PRIVATE_KEY=<anvil key> MODE=revoke REVOKE=dk-meter-01 node scripts/market-demo.mjs
 # after restarting anvil, delete state/: the proxy address repeats and enrol would refuse every meter as already enrolled
 
-# private market on the Nova Cidade L3 (.env holds DEPLOYER_PRIVATE_KEY and RPC_URL)
+# private market on a Nova Cidade chain (.env holds DEPLOYER_PRIVATE_KEY and RPC_URL)
+# L2: leave SEMAPHORE unset and the script deploys Semaphore with the market; L3: SEMAPHORE=0xC327b3A6d85618D30dC3263E95beFB40485a27C7
 set -a && . ./.env && set +a
-SEMAPHORE=0xC327b3A6d85618D30dC3263E95beFB40485a27C7 forge script script/DeployPrivateMarket.s.sol:DeployPrivateMarket --rpc-url $RPC_URL --broadcast --gas-estimate-multiplier 100000 --slow
+forge script script/DeployPrivateMarket.s.sol:DeployPrivateMarket --rpc-url $RPC_URL --broadcast --gas-estimate-multiplier 100000 --slow
 export MARKET=<proxy> PRIVATE_KEY=$DEPLOYER_PRIVATE_KEY
 MODE=enrol node scripts/market-demo.mjs
 MODE=bid node scripts/market-demo.mjs                  # bids for the next hour, prints HOUR
 MODE=clear HOUR=<HOUR> node scripts/market-demo.mjs    # once HOUR + 1 h has passed
-MODE=revoke REVOKE=<meter_id> node scripts/market-demo.mjs   # needs state/ from MODE=enrol on this machine
+MODE=revoke REVOKE=<meter_id> node scripts/market-demo.mjs   # needs state/ from MODE=enrol on this machine;
+                                                             # off anvil it waits for the old root to expire and requires a refusal
 
 # replay of the recorded week and cost instrument (runs forge build, starts and stops its own anvil on port 8547)
 node sim/replay.mjs
@@ -107,12 +109,28 @@ forge script script/Deploy.s.sol:DeployScript --rpc-url $RPC_URL --broadcast --g
 GATE=<gate> PRIVATE_KEY=$DEPLOYER_PRIVATE_KEY node scripts/prove.mjs
 ```
 
-Orbit charges the parent-chain data fee as L3 gas units, so fixed gas limits fail with "intrinsic gas
+Orbit charges the parent-chain data fee as gas units of the chain, so fixed gas limits fail with "intrinsic gas
 too low". The scripts use the node's estimate plus 30%; `forge script` needs the large multiplier.
+
+## Deployments, Nova Cidade L2 (chain 93735011155)
+
+Explorer: https://testnet.explorer.novaims.unl.pt/. Deployed 16 Dec 2026 from commit 4a651dc with
+`DeployPrivateMarket.s.sol`, `SEMAPHORE` unset. Deployer, market owner, group admin, relayer and demo seller:
+`0xd6768576DE4f5dF42417ade142ED996FA141eA12`.
+
+| Contract | Address |
+|---|---|
+| PoseidonT3 (library) | `0xbcFEC2a4F42Aa24cfF848D394426997DE59F84e1` |
+| SemaphoreVerifier | `0x4Dd48CCb6E4A397B8d14E0F79a49374815Ab057b` |
+| Semaphore (v4.14.3), group 0 | `0x0cb69720cE8B60330D7fcC22c7C3B1c0Ef819e6C` |
+| PrivateEnergyBiddingMarket, implementation | `0x5787a3d8F52aDc39EDd5EEda9D9bD3DB56fD97eA` |
+| PrivateEnergyBiddingMarket, proxy | `0x83AA21c3C3a29D94D80FAFd6d1b88c5bf44e81d9` |
+
+The live replay week (below) deployed its own baseline and treatment markets from `sim/replay.mjs`.
 
 ## Deployments, Nova Cidade L3 (chain 93735000855)
 
-All verified on https://testnet.explorer.novaims.unl.pt/. Deployer, group admin and relayer:
+Verified on the L3 explorer, which moved to https://wattswap.novaims.unl.pt/ on 16 Dec 2026. Deployer, group admin and relayer:
 `0xc2C772910da01cC5f04BE9bADa70805d804d9Bf4` (dedicated key, funded with 0.05 ETH from the market deployer).
 
 | Contract | Address | Date |
@@ -133,10 +151,11 @@ verified sources are on the explorer.
 
 ## Measurements
 
-L3 gas price 0.0001 gwei. Execution gas is the same on anvil and on the L3; the parent-chain data
-part depends on the L1 pricer at the time.
+Gas price 0.0001 gwei on both chains (on the L2, checked on the 28 Dec clearing receipt). Execution gas
+is the same on anvil, the L3 and the L2; the parent-chain data part depends on each chain's L1 pricer at the
+time. Rows dated 9 Oct to 26 Nov are on the L3, rows dated 28 Dec on the L2.
 
-| Step | Execution gas | Parent-chain data (L3 gas units) | Cost on the L3 |
+| Step | Execution gas | Parent-chain data (gas units) | Cost |
 |---|---|---|---|
 | 9 Oct, `addMembers`, 48 identities | 2,918,480 | 20,223,836 | 0.0000023 ETH |
 | 9 Oct, `HourlyGate.act`, one proof, depth 6 | 291,185 | 6,306,736 | 0.00000066 ETH |
@@ -148,10 +167,16 @@ part depends on the L1 pricer at the time.
 | 26 Nov, `addMembers`, 48 enrolled households, group 2 | 2,914,740 | 1,680,686 | 0.00000046 ETH |
 | 26 Nov, `removeMember`, one revoked household, group 2 | 457,657 | 422,808 | 0.000000088 ETH |
 | 26 Nov, `placeAsksAndClearMarket`, 12 private bids, one ask, 9 trades | 376,003 | 279,411 | 0.000000066 ETH |
+| 28 Dec, `addMembers`, 48 enrolled households | 2,914,728 | 5,373,671 | 0.00000083 ETH |
+| 28 Dec, `removeMember`, one revoked household | 455,425 | 1,351,847 | 0.00000018 ETH |
+| 28 Dec, `placeBidWithProof` (11 of 12 bids; the first bid of the hour costs 374,621) | 357,521 to 357,545 | 1,955,734 to 1,958,799 | 0.00000023 ETH |
+| 28 Dec, plain `placeBid`, for comparison (node estimate, total) | | | 825,566 gas units in total |
+| 28 Dec, `placeAsksAndClearMarket`, 12 private bids, one ask, 8 trades | 372,780 | 901,108 | 0.00000013 ETH |
 
 A private bid costs about 274,000 execution gas more than a plain bid: the Groth16 verification, the
-nullifier and the extra event. Proof generation takes about 0.1 s (about 2 s on the first run,
-including the download of the depth-6 artifacts).
+nullifier and the extra event. Proof generation took about 0.1 s on the Mac (about 2 s on the first run,
+including the download of the depth-6 artifacts) and 265 to 657 ms, median about 0.30 s, on the server for the
+28 Dec bids.
 
 Transactions, 25 Nov: addMembers `0x79d878a8d5a7e7143d3eeefe77742e1d4402cba07f2325b8c3a08d3ed793eb0e`;
 12 bids for the hour 2026-11-25 21:00 UTC, for example `0x93ff4403494a9f2311cc57f190593c5dcb2a4b9173cb417f6f23854b30bd2e88`;
@@ -163,6 +188,11 @@ clearing of that hour (11,648 W demanded, 6,988 W offered, 8 `EnergyTraded` even
 2026-11-26 00:00 UTC; removal of `es-meter-03` after the DSO revoked it
 `0x9dec094174d8163e5251d9557395034b17ab04e1e42babe22a6f7cc4c03d94f4`; clearing of that hour (9,949 W demanded,
 5,969 W offered, 9 trades) `0xed8f9d568b56b4bb1577464b45c042f8f582a619c2b1762d5539a13c0973aec6`.
+28 Dec, L2: addMembers `0x7c83c2fa351b410620b5fad411dfa5b49d27ebf5b0a618b561d4ce161b307b64`; removal of `es-meter-03`
+`0x1e9b11c7de53e7667bc45fbef69173c47aaeaab036949b18b9f0f5aada25805a`; 12 bids for the hour 2026-12-28 15:00 UTC, for
+example `0xf142b896305d04b3e92df9ac381f9a3cafc72fc3ccadbc4a91a02de8ef6ed5cf`; a second bid by the same household for
+that hour refused (same nullifier); clearing (8,536 W demanded, 5,121 W offered, 8 trades, every buyer the refund
+address) `0xd940fc2be5dac9f4b8f9fc5f6defd214beba52ea9096a974051501cac19e47b1`.
 
 Revocation window. Semaphore 4.14.3 accepts a proof against a past root until that root's creation time plus
 the group's `merkleTreeDuration`, which `createGroup(admin)` sets to 1 hour. A removed household can therefore
@@ -174,7 +204,34 @@ old-root proof was refused at once with `MerkleTreeRootIsExpired`. A second remo
 expiry and refused one second later. In every run a tree with the household added back was refused with
 `MerkleTreeRootIsNotPartOfTheGroup`. On the L3 (26 Nov) the removal came 7 s after enrolment, so the window was
 3,593 s; at 01:01 UTC, after the root expired, the household's proof against it was refused with
-`MerkleTreeRootIsExpired`.
+`MerkleTreeRootIsExpired`. On the L2 (28 Dec) the removal came in the same second as the enrolment root, so the
+window was 3,600 s: the old-root proof was accepted at once, and refused with `MerkleTreeRootIsExpired` in a block
+2 s after the expiry (14:17:57 UTC).
+
+## Live replay week on the L2 (18 to 25 Dec 2026)
+
+The recorded week of 3 to 10 Nov was replayed live on the L2, moved 45 days, under pm2 on the server:
+168 of 168 rounds, none missed, 7,712 transactions. Outputs in `sim/out-live/` (gitignored; the as-run
+summary is in `as-run/`; the probe rows and the paired difference were recomputed from the same receipts
+after commits 0cd6f64 and c08eadb, without sending a transaction). Against the thresholds: round execution
+gas, treatment over baseline, median 3.07 (p95 3.39; O1a, 5); round bytes median 4.43 (p95 6.31; O1b, 10);
+one direct `validateProof` 285,871 gas and the verification subcall 258,443 (O2, 300,000); verification per
+round at most 8,528,619 (O2, 15M); enrolment one `addMember` at a time median 163,463 (O2, 150,000: missed),
+one `addMembers` per pilot 62,334 (DK), 82,209 (ES) and 74,141 (IT) per household (met). `placeBidWithProof`
+median 357,521, `placeBid` 82,410. Groth16 proofs are freshly randomised, so private-bid gas moves in steps of
+12 (zero and non-zero calldata bytes cost 4 and 16 gas).
+
+At 100,000 wei the week's transactions cost 0.000150 ETH in the baseline (0.000106 of it the parent-chain
+part) and 0.000452 ETH in the treatment (0.000316). The chain's own spend on Ethereum Sepolia over the same
+week (Sepolia blocks 12,359,292 to 12,406,169): batch poster 88 transactions, 0.002796 ETH; validator 175
+transactions, 0.002970 ETH (counts checked against the senders' nonces). AnyTrust batches carry a data
+availability certificate, not the data, so this spend follows the number of batches, not their size. Users
+paid 0.000575 ETH of parent-chain charges in the window (0.000422 by the replay), so the L1 pricer's surplus
+fell further below zero.
+
+The attacks on the live record give the same figures as on the anvil record except the order check, whose
+recovery stays close to chance. Worst-off household (lowest mean min-entropy): DK 2.37 bits, ES 1.16, IT 0.12.
+Linking advantage, same fragment: 0.0000 / 0.0001 / 0.0046; same best guess: 0.0462 / 0.1884 / 0.2769.
 
 ## Replay week (3 to 10 Nov 2026), on anvil
 
@@ -204,6 +261,7 @@ Bid quantity is the channel that costs the most bits; submission order is at cha
   unless they are bucketed. They are also the main leak against the public (see the replay results).
 - A bid's hour has no upper limit, so whoever holds a household's identity secret can bid once for every future
   hour until the household is removed; bids placed before a removal stay valid.
-- The replay week ran on a local node. The L3 runs are single rounds.
+- The replay week ran on a local node (3 to 10 Nov) and live on the L2 (18 to 25 Dec). The L3 and L2 market
+  demonstrations are single rounds. Both chains are test networks.
 - The DSO and admission state are JSON files, rewritten on every change; open admission challenges are lost on
   restart. The mock DSO's private key is in its state file.
