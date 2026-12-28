@@ -174,7 +174,8 @@ def link(bids, by_round, model, cands):
 
 def run_attack(bids, model, cands, attack):
     """Evidence accumulates round by round. Returns per-round and cumulative sums
-    [sum H, min H, sum H_inf, sum recovered, n, sum top p] for rounds 1..168, and (links, correct links)."""
+    [sum H, min H, sum H_inf, sum recovered, n, sum top p] for rounds 1..168, (links, correct links), and per bid
+    at round 168 (household, round, H_inf, tied best guesses, fragment)."""
     n = len(cands)
     col = {c: j for j, c in enumerate(cands)}
     by_round = collections.defaultdict(list)
@@ -249,12 +250,35 @@ def run_attack(bids, model, cands, attack):
         per.append([sum(s[0] for _, s in here), min((s[0] for _, s in here), default=math.inf),
                     sum(s[1] for _, s in here), sum(1 / len(s[4]) for i, s in here if col[bids[i].hh] in s[4]),
                     len(here), sum(s[3] for _, s in here)])
-    return per, cum, links, good
+    final = [(b.hh, b.r, stat[frag_of[i]][1], stat[frag_of[i]][4], frag_of[i]) for i, b in enumerate(bids)]
+    return per, cum, links, good, final
+
+
+def extras(res):
+    """Worst-off household: the lowest mean min-entropy over its own bids. Linking advantage (Definition 2 of
+    the M1 model): over every pair of bids from different rounds, P(rule says same author | same) minus
+    P(rule says same | different), for two rules: attack 1 put both in one fragment; both bids have the same
+    best guess (tied best guesses broken uniformly at random). 0 is no advantage, 1 always right."""
+    final = res[4]
+    per_hh = collections.defaultdict(list)
+    for hh, _, hinf, _, _ in final:
+        per_hh[hh].append(hinf)
+    worst = min(per_hh, key=lambda h: statistics.fmean(per_hh[h]))
+    s = {True: [0, 0, 0.0], False: [0, 0, 0.0]}       # pairs, same fragment, same best guess (expected)
+    for i, (h1, r1, _, t1, f1) in enumerate(final):
+        for h2, r2, _, t2, f2 in final[i + 1:]:
+            if r1 != r2:
+                c = s[h1 == h2]
+                c[0] += 1
+                c[1] += f1 == f2
+                c[2] += len(t1 & t2) / (len(t1) * len(t2))
+    adv = lambda j: s[True][j] / s[True][0] - s[False][j] / s[False][0]
+    return statistics.fmean(per_hh[worst]), len(per_hh[worst]), adv(1), adv(2)
 
 
 def pool(a, b):
     if a is None:
-        return [[row[:] for row in b[0]], [row[:] for row in b[1]], b[2], b[3]]
+        return [[row[:] for row in b[0]], [row[:] for row in b[1]], b[2], b[3], b[4]]
     for pa, pb in zip(a[:2], b[:2]):
         for x, y in zip(pa, pb):
             x[0] += y[0]; x[1] = min(x[1], y[1]); x[2] += y[2]; x[3] += y[3]; x[4] += y[4]; x[5] += y[5]
@@ -317,6 +341,7 @@ def main():
 
     keys = [(run, p, at, lv) for p in PILOTS for run in ('baseline', 'treatment') for lv in (1, 2, 3) for at in ATTACKS]
     pooled, figs, means, seed = {}, collections.defaultdict(list), collections.defaultdict(list), 0
+    extra = {}          # pilot -> extras() of the composed level-2 attack on the first record
     while True:         # one batch; more batches until the batch means agree within 0.1 bit (max 10)
         start = len(figs[keys[0]])
         for _ in range(batch):
@@ -328,6 +353,8 @@ def main():
                 res = evaluate(bids, models[p], members[p], at, lv)
                 pooled[run, p, at, lv] = pool(pooled.get((run, p, at, lv)), res)
                 figs[run, p, at, lv].append(final_mean(res))
+                if (run, at, lv) == ('treatment', 'composed', 2) and p not in extra:
+                    extra[p] = extras(res)
         for k in keys:
             means[k].append(statistics.fmean(figs[k][start:]))
         spread = max(max(v) - min(v) for v in (means if len(means[keys[0]]) > 1 else figs).values())
@@ -350,11 +377,11 @@ def main():
             h, hmin, hinf, got, n, ptop = res[1][-1]
             results[k] = (h / n, hmin, hinf / n, got / n, ptop / n, res[2], res[3])
             print(*k, 'H=%.3f min=%.3f Hinf=%.3f rec=%.3f top=%.3f links=%d good=%d' % results[k], flush=True)
-    (out / 'summary.md').write_text(summary(results, record(0), members, a, nseeds, spread))
+    (out / 'summary.md').write_text(summary(results, record(0), members, a, nseeds, spread, extra))
     print('wrote', out / 'curves.csv', 'and', out / 'summary.md')
 
 
-def summary(res, record, members, a, nseeds, spread):
+def summary(res, record, members, a, nseeds, spread, extra):
     src = 'simulated from the field record (`--simulate`)' if a.simulate else f'`{a.record}`'
     L = ['# Adversarial privacy analysis: summary', '',
          f'Record: {src}. Week start {a.week_start}, rounds 1 to {ROUNDS}. Profiles: last {a.profile_days} days '
@@ -400,6 +427,10 @@ def summary(res, record, members, a, nseeds, spread):
         lk, good = res['treatment', p, 'pattern', 2][5:]
         L += ['', f'Linking (pattern, level 2, per seed): {lk / nseeds:.0f} links made, '
               f'{good / max(lk, 1):.0%} of them join bids of the same household.']
+        w, wn, adv_f, adv_g = extra[p]
+        L += [f'Worst-off household (composed, level 2): mean min-entropy {w:.2f} bits over its {wn} bids. '
+              f'Linking advantage over every pair of bids from different rounds (0 none, 1 always right): attack 1 '
+              f'links {adv_f:.4f}; equal best guesses of the composed attack {adv_g:.4f}.']
         h2 = res['treatment', p, 'composed', 2][0]
         d = h2 - O3[p]
         L += [f'O3 (composed, level 2, threshold {O3[p]} bits): {h2:.2f} bits, '

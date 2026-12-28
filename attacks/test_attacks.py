@@ -26,6 +26,7 @@ def synthetic():
     for at in R.ATTACKS:
         for lv in (2, 3):
             assert recovery(R.evaluate(rec['baseline', 'danish'], model, members['danish'], at, lv)) == 1, (at, lv)
+    assert R.extras(R.evaluate(rec['baseline', 'danish'], model, members['danish'], 'composed', 2))[2:] == (1, 1)
     res = R.evaluate(rec['treatment', 'danish'], model, members['danish'], 'composed', 1)
     assert abs(R.final_mean(res) - math.log2(3)) < 1e-9          # level 1 is the ceiling
     assert abs(sum(R.incl([0.2, 0.5, 0.9, 0.3], 2)) - 2) < 1e-12  # inclusion probabilities sum to k

@@ -13,6 +13,7 @@ import { createPublicClient, createWalletClient, http, defineChain } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { randomInt } from "node:crypto"
 import { mkdirSync } from "node:fs"
+import { setTimeout as sleep } from "node:timers/promises"
 import { createDso, createHolder, createAdmission, bindingNonce } from "../dso/lib.mjs"
 import { marketAbi, semaphoreAbi, rebuildGroup, proveBid, createSender, placePrivateBid, bidScope, removalArgs } from "../client/index.mjs"
 
@@ -169,7 +170,12 @@ async function revoke(meter) {
   const stale = await prove(old)
   await expect("proof against the pre-removal root, now", stale, window > 0n ? "accepted" : "Semaphore__MerkleTreeRootIsExpired")
   if (window === 0n) return
-  if (chainId !== 31337) return console.log(`accepted until ${new Date(Number(expiry) * 1000).toISOString()}`)
+  if (chainId !== 31337) { // live: wait for the expiry, then for a block past it (Orbit makes blocks only on transactions)
+    console.log(`accepted until ${new Date(Number(expiry) * 1000).toISOString()}; waiting for it to expire`)
+    await sleep(Math.max(0, (Number(expiry) + 2) * 1000 - Date.now()))
+    while ((await pub.getBlock()).timestamp <= expiry) await pub.waitForTransactionReceipt({ hash: await wallet.sendTransaction({ to: account.address, value: 0n }) })
+    return expect(`proof against the pre-removal root, block time ${(await pub.getBlock()).timestamp - expiry} s after expiry`, stale, "Semaphore__MerkleTreeRootIsExpired")
+  }
   for (const [t, label, want] of [[expiry, "= expiry", "accepted"], [expiry + 1n, "= expiry + 1 s", "Semaphore__MerkleTreeRootIsExpired"]]) {
     await pub.request({ method: "evm_setNextBlockTimestamp", params: [Number(t)] })
     await pub.request({ method: "evm_mine", params: [] })
